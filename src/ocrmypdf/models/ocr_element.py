@@ -127,7 +127,9 @@ class OcrElement:
         ocr_class: The element type (e.g., "ocr_page", "ocr_line", "ocrx_word")
         bbox: Axis-aligned bounding box in source pixel coordinates (top-left origin)
         poly: Polygon vertices for oriented/non-rectangular bounds
-        text: Text content (primarily for leaf nodes like words)
+        text: Text content (primarily for leaf nodes like words). On a line, the
+            whole line's text; its spaces decide which of the line's words are
+            separated by a space in the output PDF
         confidence: OCR confidence score (0.0-1.0)
         children: Child elements (hierarchical structure)
         direction: Text direction ("ltr" or "rtl")

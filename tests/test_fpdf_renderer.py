@@ -974,6 +974,85 @@ class TestRotatedLines:
         assert text.strip() == "か\u3099ら男"
 
 
+def _line_text_page(
+    line_text: str, words: list[tuple[str, tuple[int, int, int, int]]]
+) -> OcrElement:
+    """Build a page with one horizontal line that has its own text."""
+    page = _rotated_line_page(words, 0.0)
+    page.children[0].text = line_text
+    return page
+
+
+# Words of 30 px characters, 10 px apart, whether or not a space separates them
+KOREAN_WORDS = [
+    ("한국어", (50, 100, 140, 130)),
+    ("지도", (150, 100, 210, 130)),
+    ("456!", (220, 100, 280, 130)),
+    ("지도", (290, 100, 350, 130)),
+    ("지도", (360, 100, 420, 130)),
+]
+
+
+class TestLineTextSeparators:
+    """The spaces in a line's own text decide which words are separated."""
+
+    @staticmethod
+    def _extract(page, multi_font_manager, tmp_path, pdftotext) -> str:
+        """Extract the page's text, checking that extractors agree on it."""
+        pdfium = pytest.importorskip('pypdfium2')
+        output_path = tmp_path / 'line_text.pdf'
+        Fpdf2PdfRenderer(
+            page=page, dpi=72, multi_font_manager=multi_font_manager
+        ).render(output_path)
+        text = pdfium.PdfDocument(output_path)[0].get_textpage().get_text_range()
+        assert pdftotext(output_path).strip() == text.strip()
+        return text.strip()
+
+    @pytest.mark.parametrize(
+        'line_text',
+        [
+            "한국어 지도 456! 지도 지도",
+            "한국어지도 456! 지도 지도",
+            "한국어 지도456! 지도지도",
+        ],
+    )
+    def test_korean(self, line_text, any_font_manager, tmp_path, pdftotext):
+        page = _line_text_page(line_text, KOREAN_WORDS)
+        assert self._extract(page, any_font_manager, tmp_path, pdftotext) == line_text
+
+    def test_chinese(self, any_font_manager, tmp_path, pdftotext):
+        words = [
+            ("汉语", (50, 100, 110, 130)),
+            ("地图", (120, 100, 180, 130)),
+            ("地图", (190, 100, 250, 130)),
+        ]
+        page = _line_text_page("汉语地图 地图", words)
+        text = self._extract(page, any_font_manager, tmp_path, pdftotext)
+        assert text == "汉语地图 地图"
+
+    def test_latin_split_without_space(self, any_font_manager, tmp_path, pdftotext):
+        """RapidOCR gives each character of a line with CJK as a word."""
+        words = [
+            ("使", (50, 100, 80, 130)),
+            ("用", (80, 100, 110, 130)),
+            ("P", (112, 100, 128, 130)),
+            ("D", (132, 100, 150, 130)),
+            ("F", (154, 100, 168, 130)),
+        ]
+        page = _line_text_page("使用PDF", words)
+        text = self._extract(page, any_font_manager, tmp_path, pdftotext)
+        assert text == "使用PDF"
+
+    @pytest.mark.parametrize(
+        'line_text', ["", "한국어 지도", "한국어 지도 456! 지도 지토"]
+    )
+    def test_unusable_line_text(self, line_text, any_font_manager, tmp_path, pdftotext):
+        """Without line text that matches the words, the script decides."""
+        page = _line_text_page(line_text, KOREAN_WORDS)
+        text = self._extract(page, any_font_manager, tmp_path, pdftotext)
+        assert text == "한국어지도 456! 지도지도"
+
+
 class TestLineFontSize:
     """A line's font size must not be stretched by one tall word (#1778)."""
 

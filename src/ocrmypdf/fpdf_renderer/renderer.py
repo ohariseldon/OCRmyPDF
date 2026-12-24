@@ -87,6 +87,40 @@ def _group_words_into_lines(words: list[OcrElement]) -> list[OcrElement]:
     return lines
 
 
+def _spaces_from_line_text(line_text: str, words: list[str]) -> list[bool] | None:
+    """Find which words the line's own text separates from the next word.
+
+    Engines may divide a line into words where it has no spaces, so in scripts
+    such as Korean and Chinese the words alone do not show where the spaces
+    were. The line's text does, if the engine provides it.
+
+    Args:
+        line_text: The line as recognized, spaces included; may be empty
+        words: The text of each word on the line, in reading order
+
+    Returns:
+        For each word but the last, whether whitespace follows it. None if the
+        line's text is not made of these words, in this order, or if some of
+        the words are themselves whitespace.
+    """
+    spaces = []
+    pos = 0
+    for word in words:
+        if not word.strip():
+            return None
+        start = pos
+        while pos < len(line_text) and line_text[pos].isspace():
+            pos += 1
+        if start > 0:
+            spaces.append(pos > start)
+        if not line_text.startswith(word.strip(), pos):
+            return None
+        pos += len(word.strip())
+    if line_text[pos:].strip():
+        return None
+    return spaces
+
+
 def _is_rtl_text(text: str) -> bool:
     """Check if text is right-to-left based on Unicode bidi properties.
 
@@ -743,6 +777,7 @@ class Fpdf2PdfRenderer:
         self._emit_line_bt_block(
             pdf,
             word_render_data,
+            _spaces_from_line_text(line.text or '', [w.text for w in word_render_data]),
             baseline_matrix,
             font_size,
             total_rotation_deg,
@@ -871,6 +906,7 @@ class Fpdf2PdfRenderer:
         self,
         pdf: FPDF,
         word_render_data: list[WordRenderData],
+        spaces: list[bool] | None,
         baseline_matrix: Matrix,
         font_size: float,
         total_rotation_deg: float,
@@ -887,6 +923,8 @@ class Fpdf2PdfRenderer:
         Args:
             pdf: FPDF instance
             word_render_data: List of WordRenderData, one per word on this line
+            spaces: For each word but the last, whether a space follows it, or
+                None if unknown, in which case it is judged from the script
             baseline_matrix: Transform from baseline coords to page coords
             font_size: Font size in points
             total_rotation_deg: Total rotation angle (textangle + slope)
@@ -938,7 +976,7 @@ class Fpdf2PdfRenderer:
 
             # Use word_tz (fits word into its hOCR bbox) — Td handles
             # inter-word gaps, so Tz should not stretch to fill them,
-            # except between CJK words as described below.
+            # except between joined words as described below.
             word_tz = word.word_tz
 
             # Decide whether the word gets a separating space
@@ -946,21 +984,26 @@ class Fpdf2PdfRenderer:
                 next_word = word_render_data[i + 1]
                 advance = next_word.x_baseline - word.x_baseline
 
-                both_cjk = self._is_cjk_only(word.text) and self._is_cjk_only(
-                    next_word.text
-                )
-                # Add a space for text extraction unless both are CJK. Words
-                # of a right-to-left line advance leftwards, so any change of
-                # position marks a word break (issue #1782).
-                separated = advance != 0 and not both_cjk
+                # Add a space for text extraction where the line's text has
+                # one (issue #1798). If that is unknown, add it unless both
+                # words are CJK.
+                if spaces is not None:
+                    joined = not spaces[i]
+                else:
+                    joined = self._is_cjk_only(word.text) and self._is_cjk_only(
+                        next_word.text
+                    )
+                # Words of a right-to-left line advance leftwards, so any
+                # change of position marks a word break (issue #1782).
+                separated = advance != 0 and not joined
                 space_on_left = advance < 0
-                # CJK words carry no separator, so stretch the word to
+                # Joined words carry no separator, so stretch the word to
                 # meet the next one; otherwise extractors infer a space
                 # from the gap. Word boxes hug the ink, so punctuation
                 # leaves up to about an em of gap. Wider gaps are left
                 # alone, since they probably separate unrelated text.
                 gap = advance - word.width
-                if both_cjk and word.width > 0 and advance > 0 and gap <= 2 * font_size:
+                if joined and word.width > 0 and advance > 0 and gap <= 2 * font_size:
                     word_tz = word.word_tz * advance / word.width
             else:
                 # Line-final words also need a trailing space, or extractors

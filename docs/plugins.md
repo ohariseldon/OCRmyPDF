@@ -470,6 +470,14 @@ class MyOcrEngine(OcrEngine):
 This approach is simpler than generating hOCR and allows modern OCR
 engines to integrate more naturally with OCRmyPDF.
 
+By default, the renderer puts a space between the words of a line, except
+between two words written entirely in Chinese, Japanese or Korean characters.
+An engine that knows where the spaces are should set `text` on the line element
+to the text of the whole line. The renderer then puts spaces between words only
+where the line's text has them, which preserves the spaces of Korean text. The
+line's text must consist of the text of its words, in the same order; if not,
+the renderer ignores it.
+
 The renderer sizes each line's text from the line's bounding box and baseline.
 If one word's box reaches into a neighbouring line, the line's box is
 stretched and its text rendered too large. An engine that knows its line
